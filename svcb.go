@@ -309,8 +309,25 @@ func (s *SVCBMandatory) unpack(b []byte) error {
 	return nil
 }
 
+// maxSVCBParseHint bounds the capacity pre-allocated by the text parsers for
+// comma-separated SVCB values. The number of separators in the input is only a
+// hint: it is attacker-controlled and is counted before any element is
+// validated, so trusting it lets a short, wholly invalid value reserve
+// megabytes that are never used. Capacity is only a hint to append, which still
+// grows as needed, so clamping it cannot change the result of a parse.
+const maxSVCBParseHint = 1024
+
+// svcbParseHintCap returns a capacity to pre-allocate for a comma-separated
+// value with the given number of separators, clamped to maxSVCBParseHint.
+func svcbParseHintCap(n int) int {
+	if n > maxSVCBParseHint {
+		return maxSVCBParseHint
+	}
+	return n
+}
+
 func (s *SVCBMandatory) parse(b string) error {
-	codes := make([]SVCBKey, 0, strings.Count(b, ",")+1)
+	codes := make([]SVCBKey, 0, svcbParseHintCap(strings.Count(b, ",")+1))
 	for len(b) > 0 {
 		var key string
 		key, b, _ = strings.Cut(b, ",")
@@ -617,7 +634,7 @@ func (s *SVCBIPv4Hint) parse(b string) error {
 		return errors.New("bad svcbipv4hint: expected ipv4, got ipv6")
 	}
 
-	hint := make([]net.IP, 0, strings.Count(b, ",")+1)
+	hint := make([]net.IP, 0, svcbParseHintCap(strings.Count(b, ",")+1))
 	for len(b) > 0 {
 		var e string
 		e, b, _ = strings.Cut(b, ",")
@@ -739,7 +756,7 @@ func (s *SVCBIPv6Hint) parse(b string) error {
 		return errors.New("bad svcbipv6hint: empty hint")
 	}
 
-	hint := make([]net.IP, 0, strings.Count(b, ",")+1)
+	hint := make([]net.IP, 0, svcbParseHintCap(strings.Count(b, ",")+1))
 	for len(b) > 0 {
 		var e string
 		e, b, _ = strings.Cut(b, ",")

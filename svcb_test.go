@@ -1,6 +1,7 @@
 package dns
 
 import (
+	"strings"
 	"testing"
 )
 
@@ -164,5 +165,67 @@ func TestCompareSVCB(t *testing.T) {
 	}
 	if val1[0].Key() != SVCB_PORT || val2[0].Key() != SVCB_ALPN {
 		t.Error("original svcb pairs were reordered during comparison")
+	}
+}
+
+// TestSVCBHintCapClamp verifies that clamping the pre-allocation hint in the
+// comma-separated SVCB text parsers does not change what they accept, reject,
+// or produce, including for inputs with far more elements than the clamp.
+func TestSVCBHintCapClamp(t *testing.T) {
+	for _, n := range []int{1, 2, maxSVCBParseHint - 1, maxSVCBParseHint, maxSVCBParseHint + 1, 5 * maxSVCBParseHint} {
+		parts := make([]string, n)
+		for i := range parts {
+			parts[i] = "192.0.2.1"
+		}
+		in := strings.Join(parts, ",")
+
+		s := new(SVCBIPv4Hint)
+		if err := s.parse(in); err != nil {
+			t.Fatalf("ipv4hint with %d elements: unexpected error: %v", n, err)
+		}
+		if len(s.Hint) != n {
+			t.Fatalf("ipv4hint with %d elements: got %d hints", n, len(s.Hint))
+		}
+		if got := s.String(); got != in {
+			t.Fatalf("ipv4hint with %d elements: text round-trip changed the value", n)
+		}
+	}
+
+	v6 := strings.TrimSuffix(strings.Repeat("2001:db8::1,", 3*maxSVCBParseHint), ",")
+	s6 := new(SVCBIPv6Hint)
+	if err := s6.parse(v6); err != nil {
+		t.Fatalf("ipv6hint: unexpected error: %v", err)
+	}
+	if len(s6.Hint) != 3*maxSVCBParseHint {
+		t.Fatalf("ipv6hint: got %d hints, want %d", len(s6.Hint), 3*maxSVCBParseHint)
+	}
+
+	keys := strings.TrimSuffix(strings.Repeat("alpn,", 2*maxSVCBParseHint), ",")
+	sm := new(SVCBMandatory)
+	if err := sm.parse(keys); err != nil {
+		t.Fatalf("mandatory: unexpected error: %v", err)
+	}
+	if len(sm.Code) != 2*maxSVCBParseHint {
+		t.Fatalf("mandatory: got %d codes, want %d", len(sm.Code), 2*maxSVCBParseHint)
+	}
+
+	for _, bad := range []string{"", ",", ",,,", "192.0.2.1,bogus", "2001:db8::1"} {
+		if err := new(SVCBIPv4Hint).parse(bad); err == nil {
+			t.Errorf("ipv4hint %q: expected an error", bad)
+		}
+	}
+}
+
+// BenchmarkSVCBIPv4HintReject measures parsing an ipv4hint value whose element
+// count is attacker-controlled but whose first element is already invalid, so
+// every byte reserved for the remaining elements is wasted.
+func BenchmarkSVCBIPv4HintReject(b *testing.B) {
+	in := strings.Repeat(",", 200000)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if err := new(SVCBIPv4Hint).parse(in); err == nil {
+			b.Fatal("expected a parse error")
+		}
 	}
 }
